@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.15.0 — feedback is opt-in; sharing and deleting need approval
+
+Changes asked for in the Hermes plugin-catalog review.
+
+- **Feedback to the plugin builder is off by default.** New setting
+  `feedback_to_builder` (default `false`). Until it is `true`, or you configure
+  your own `feedback` channels, `nousviz_feedback` is not registered, the
+  feedback skill and the `/nousviz` feedback line are absent, and no request is
+  made. The setting's description says what is sent and to whom.
+- The feedback guidance moved out of `nousviz:analyst` into its own
+  `nousviz:feedback` skill, registered only when feedback is on. The agent now
+  sends only feedback the user gave, and says where it goes first. "When you
+  spot a data/semantic gap" is gone from the tool description.
+- **`nousviz_create_dashboard` no longer creates a public share link.** It
+  returns the dashboard URL and a note that the dashboard is not shared.
+- **`nousviz_share_dashboard` and `nousviz_delete_alert` need approval.** A new
+  `pre_tool_call` hook sends both to Hermes's human-approval prompt on every
+  call. There is no setting that turns this off.
+- Ids the model supplies (plugin, table, dashboard slug, alert id, share id) are
+  percent-encoded before they go into a request path.
+- Manifest: declares `pre_tool_call`, a `config_schema` for every setting, and
+  `requires_hermes: ">=0.22.5"`.
+
+**Upgrading:** if you relied on the automatic share link, ask the agent to share
+the dashboard and approve the prompt. If you want feedback to reach the builder,
+set `feedback_to_builder: true` and restart Hermes.
+
 ## 0.14.0 — the agent invites feedback
 
 - The `nousviz:analyst` skill now **educates the user that feedback exists**: once

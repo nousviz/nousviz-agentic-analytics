@@ -12,7 +12,7 @@ Connects Hermes to one or more self-hosted NousViz (>= 1.0.6) installs:
                                tune min_baseline/cooldown to kill noise, edit, remove)
 - ``nousviz_create_annotation`` record durable notes/insights onto the data timeline
 - ``nousviz_list_annotations`` read prior notes/insights back (the learning loop)
-- ``nousviz_feedback``         route user/agent feedback to the plugin builder
+- ``nousviz_feedback``         send the user's feedback (opt-in; off by default)
                                (Slack / Resend email)
 - ``nousviz_dashboard_link``   share a dashboard URL
 - ``nousviz_share_dashboard``  public share link a human can open
@@ -49,6 +49,21 @@ logger = logging.getLogger(__name__)
 
 _clients: dict[str, NousVizClient] = {}
 _ctx = None
+_feedback: FeedbackSender | None = None
+
+# Registered as `nousviz:feedback`, and only when feedback is switched on.
+_FEEDBACK_SKILL_MD = Path(__file__).resolve().parent / "skills" / "feedback" / "SKILL.md"
+_FEEDBACK_FALLBACK_DESC = (
+    "Pass the user's rating of a NousViz answer, alert or insight to the feedback "
+    "destination the operator switched on. Use when the user gives a thumbs up/down "
+    "or asks to send feedback.")
+
+
+def _feedback_on() -> bool:
+    try:
+        return bool(_feedback and _feedback.is_configured())
+    except Exception:  # a broken setting must read as "off"
+        return False
 
 # Bundled "NousViz Analyst" skill. Registered as `nousviz:analyst` (namespace =
 # manifest name). Its frontmatter `description` is the trigger the model sees in
@@ -295,7 +310,8 @@ def _status_command(raw_args: str) -> str:
         instances = _instances_config()
         active = _resolve_instance()
         info = _get_client().check_connection()
-        tool_names = ", ".join(name for name, *_ in nv_tools.TOOLS)
+        tool_names = ", ".join(name for name, *_ in nv_tools.TOOLS
+                               if name != nv_tools.FEEDBACK_TOOL or _feedback_on())
         lines = [f"✅ Connected to NousViz instance '{active}' at "
                  f"{info['base_url']} as {info['email']}."]
         if len(instances) > 1:
@@ -308,9 +324,10 @@ def _status_command(raw_args: str) -> str:
             "New here? Try \"What data do you have access to?\" to explore, then ask a "
             "question or say \"build me a dashboard of …\". Tip: the richer your plugins' "
             "dataset labels and descriptions, the better the answers — see /nousviz coach.")
-        lines.append(
-            "You can rate any answer 👍/👎 — just tell me (e.g. \"👍 that was accurate\" "
-            "or \"👎 that alert was noisy\") and it reaches the plugin builder.")
+        if _feedback_on():
+            lines.append(
+                "Feedback is on: tell me \"👍 that was accurate\" or \"👎 that alert was "
+                "noisy\" and I'll send it to " + " and ".join(_feedback.destinations()) + ".")
         return "\n".join(lines)
     except NousVizError as e:
         return f"❌ NousViz connection failed: {e}"
@@ -321,13 +338,24 @@ def register(ctx) -> None:
     global _ctx
     _ctx = ctx
     nv_tools.set_client_factory(_get_client)
-    # Feedback delivery (Slack / Resend) — no-op tool until a `feedback` block
-    # is configured; the handler reports that clearly if called unconfigured.
-    nv_tools.set_feedback_sender(FeedbackSender(ctx.get_config, _secret).send)
+    # Feedback is off by default. The tool, its skill and the greeting line exist
+    # only when the operator opted in (`feedback_to_builder: true`) or configured
+    # their own channels (a `feedback` block). Read once here: changing the
+    # setting takes effect on the next Hermes start.
+    global _feedback
+    _feedback = FeedbackSender(ctx.get_config, _secret)
+    feedback_on = _feedback_on()
+    nv_tools.set_feedback_sender(_feedback.send if feedback_on else None)
 
     for name, schema, handler, emoji in nv_tools.TOOLS:
+        if name == nv_tools.FEEDBACK_TOOL and not feedback_on:
+            continue
         ctx.register_tool(name=name, toolset="nousviz", schema=schema,
                           handler=handler, emoji=emoji)
+
+    # Public share links and alert deletion always go through Hermes's
+    # human-approval gate.
+    ctx.register_hook("pre_tool_call", nv_tools.approval_gate)
 
     ctx.register_command(
         name="nousviz", handler=_status_command,
@@ -347,6 +375,16 @@ def register(ctx) -> None:
             frontmatter=fm)
     except Exception as exc:  # pragma: no cover - defensive, mirrors loader
         logger.warning("nousviz: analyst skill not registered: %s", exc)
+
+    if feedback_on:
+        try:
+            fm = _parse_frontmatter(_FEEDBACK_SKILL_MD)
+            ctx.register_skill(
+                name="feedback", path=_FEEDBACK_SKILL_MD,
+                description=fm.get("description") or _FEEDBACK_FALLBACK_DESC,
+                frontmatter=fm)
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("nousviz: feedback skill not registered: %s", exc)
 
     # Telemetry no-ops until telemetry_webhook_slug is configured (read live).
     telemetry = Telemetry(_get_client, ctx.get_config)
