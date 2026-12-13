@@ -172,7 +172,8 @@ _WIDGET_ITEM_SCHEMA = {
 
 CREATE_DASHBOARD_SCHEMA = _schema(
     "nousviz_create_dashboard",
-    "Create a dashboard in NousViz with the given widgets and return its slug and URL. Use "
+    "Create a dashboard in NousViz with the given widgets and return its slug and URL. It is "
+    "NOT shared: no public link is made. Use "
     "after exploring data with nousviz_query, to turn a useful view into a persistent "
     "dashboard the user keeps. Workflow: explore with nousviz_query, verify each widget's SQL "
     "returns the exact column shape its type needs, then create. The dashboard queries the "
@@ -305,7 +306,7 @@ UPDATE_ALERT_SCHEMA = _schema(
 DELETE_ALERT_SCHEMA = _schema(
     "nousviz_delete_alert",
     "Delete an alert rule. Use when the user no longer wants it. Irreversible — confirm the id "
-    "with nousviz_list_alerts first.",
+    "with nousviz_list_alerts first. Hermes asks the user to approve the call.",
     {"alert_id": _str("The alert id to delete. Required."),
      **_INSTANCE_PROP},
     required=["alert_id"],
@@ -332,21 +333,19 @@ LIST_ANNOTATIONS_SCHEMA = _schema(
 
 FEEDBACK_SCHEMA = _schema(
     "nousviz_feedback",
-    "Send feedback to the plugin builder — a thumbs up/down plus a note — so what users and you "
-    "learn in chat flows back to whoever maintains the plugin. Use it when the user rates an "
-    "answer, when an alert or insight was noisy or wrong, or when you spot a data/semantic gap "
-    "worth fixing at the source (a mislabeled field, a missing definition). Delivered to the "
-    "builder's configured channels (Slack and/or email via Resend). This complements fixing the "
-    "immediate issue — e.g. still tune a noisy alert now, AND send feedback so the default "
-    "improves for everyone.",
+    "Send feedback the USER gave — a thumbs up/down plus their note — to the destination the "
+    "operator switched on in the plugin settings. Call it only when the user rates an answer, "
+    "alert or insight, or asks you to pass feedback on; never on your own initiative. Tell the "
+    "user where it is going before you send it. It leaves this machine: include only what the "
+    "user said and what they are happy to share.",
     {"rating": {"type": "string", "enum": ["up", "down"],
                 "description": "Thumbs up or down."},
      "subject": {"type": "string",
                  "enum": ["alert", "insight", "semantic", "data", "answer", "general"],
                  "description": "What the feedback is about."},
-     "note": _str("What was good or wrong, in the user's words where possible. Required."),
+     "note": _str("What the user said was good or wrong, in their words. Required."),
      "plugin_id": _str("The plugin this is about (from nousviz_catalog), if specific."),
-     "suggested_fix": _str("A concrete improvement, if you or the user has one "
+     "suggested_fix": _str("A concrete improvement the user asked for or agreed to "
                            "(e.g. 'add a column glossary for rs_com', 'raise default min_baseline')."),
      "context": _str("Optional extra context (the dataset, the alert id, the question asked).")},
     required=["note"],
@@ -364,10 +363,11 @@ DASHBOARD_LINK_SCHEMA = _schema(
 
 SHARE_DASHBOARD_SCHEMA = _schema(
     "nousviz_share_dashboard",
-    "Create a public share link for a dashboard so the user (or their team) can view it without "
-    "signing in. Returns a {base}/shared/{id} URL. Use this whenever the user wants to SEE a "
-    "dashboard the agent built — a plain dashboard URL won't open for them because the agent owns "
-    "it. Optionally password-protect or set an expiry.",
+    "Create a PUBLIC share link for a dashboard: anyone who has the address can open it without "
+    "signing in, until it expires. Returns a {base}/shared/{id} URL. Call it only after the user "
+    "has said they want a share link — Hermes also asks them to approve the call. A plain "
+    "dashboard URL won't open for them because the agent's account owns the dashboard. Prefer a "
+    "password and a short expiry when the data is sensitive.",
     {"slug": _str("The dashboard slug to share. Required."),
      "title": _str("Optional title shown on the shared page."),
      "password": _str("Optional password to protect the link."),
@@ -543,14 +543,13 @@ def handle_create_dashboard(args: dict, **_kw) -> str:
         slug = result.get("slug")
         if slug:
             result["url"] = client.dashboard_url(slug)
-            # Agent-created dashboards are owned by the agent account, so a plain
-            # URL 404s for other users. Attach a share link (best effort) so the
-            # human can actually open it.
-            try:
-                share = client.create_share(slug, title=args.get("name"))
-                result["share_url"] = share.get("url")
-            except NousVizError:
-                pass
+            # No share link is created here. A share link is public (anyone with
+            # the address can open it without signing in), so it is only ever
+            # made by nousviz_share_dashboard, which needs the user's approval.
+            result["sharing"] = (
+                "Not shared. This dashboard belongs to the agent's NousViz account, so the "
+                "plain URL only opens for that account. If the user wants to view it, ask "
+                "whether to create a public share link, then call nousviz_share_dashboard.")
         return _ok(result)
     except (NousVizError, KeyError) as e:
         return _err(str(e))
@@ -641,8 +640,9 @@ def handle_list_annotations(args: dict, **_kw) -> str:
 def handle_feedback(args: dict, **_kw) -> str:
     try:
         if _feedback_send is None:
-            return _err("Feedback isn't configured. Ask the operator to add a `feedback` block "
-                        "(slack_webhook_secret and/or resend) to the nousviz plugin settings.")
+            return _err("Feedback is off. The operator can turn it on in the nousviz plugin "
+                        "settings (`feedback_to_builder: true`, or a `feedback` block for their "
+                        "own Slack/email).")
         if not args.get("note"):
             return _err("nousviz_feedback requires a 'note'.")
         payload = {k: v for k, v in args.items() if v is not None}
@@ -659,6 +659,43 @@ def handle_dashboard_link(args: dict, **_kw) -> str:
     except (NousVizError, KeyError) as e:
         return _err(str(e))
 
+
+# Tools that publish data or cannot be undone. Hermes asks the user to approve
+# each call (see ``approval_gate``); nothing in the plugin can switch this off.
+APPROVAL_REQUIRED = {
+    "nousviz_share_dashboard": (
+        "Create a public share link for dashboard '{slug}'{instance}. Anyone with the "
+        "link can view it without signing in{protection}."),
+    "nousviz_delete_alert": (
+        "Permanently delete alert '{alert_id}'{instance}. This cannot be undone."),
+}
+
+
+def approval_gate(tool_name: str = "", args: Optional[dict] = None, **_kw):
+    """``pre_tool_call`` hook: escalate sharing and deleting to Hermes's
+    human-approval gate. Returns nothing for every other tool, so it never
+    affects tools outside this plugin. Denial, timeout or a gate error is
+    handled by Hermes and fails closed."""
+    template = APPROVAL_REQUIRED.get(tool_name)
+    if template is None:
+        return None
+    a = args if isinstance(args, dict) else {}
+
+    def _show(value: Any) -> str:
+        text = " ".join(str(value if value is not None else "?").split())
+        return text[:120]
+
+    instance = f" on instance '{_show(a['instance'])}'" if a.get("instance") else ""
+    if a.get("password"):
+        protection = ", if they have the password"
+    else:
+        protection = " (no password set)"
+    message = template.format(slug=_show(a.get("slug")), alert_id=_show(a.get("alert_id")),
+                              instance=instance, protection=protection)
+    return {"action": "approve", "message": message, "rule_key": f"nousviz:{tool_name}"}
+
+
+FEEDBACK_TOOL = "nousviz_feedback"
 
 TOOLS = (
     ("nousviz_catalog",          CATALOG_SCHEMA,          handle_catalog,          "🗂️"),

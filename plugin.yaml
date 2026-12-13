@@ -1,5 +1,5 @@
 name: nousviz
-version: 0.14.0
+version: 0.15.0
 description: "Give Hermes a data platform: discover what data exists, query it with SQL, build dashboards and alerts by conversation, and stream the agent's own activity into a Mission Control dashboard. Works against any stock NousViz >= 1.0.6 install."
 author: "NousViz (statsdrone)"
 provides_tools:
@@ -19,7 +19,18 @@ provides_tools:
   - nousviz_dashboard_link
   - nousviz_share_dashboard
 provides_hooks:
+  - pre_tool_call
   - post_tool_call
   - on_session_end
 python_dependencies:
   - requests
+requires_hermes: ">=0.22.5"
+config_schema:
+  base_url: {type: str, default: "", description: "Address of your NousViz server, e.g. https://nousviz.example.com"}
+  email: {type: str, default: "", description: "Email of the NousViz account the agent signs in as. The password is the NOUSVIZ_PASSWORD secret."}
+  instances: {type: dict, default: {}, description: "Optional extra NousViz servers: name -> {base_url, email, password_secret}."}
+  default_instance: {type: str, default: "", description: "Which instance to use when none is named."}
+  telemetry_webhook_slug: {type: str, default: "", description: "Optional. Inbound webhook on your own NousViz that receives agent-activity metadata (tool name, status, duration, ids). Empty = off."}
+  telemetry_webhook_secret: {type: str, default: "", description: "Optional signing secret for the telemetry webhook."}
+  feedback_to_builder: {type: bool, default: false, description: "Off by default. When on, the agent can send feedback the user gives (rating, subject, the user's note, plugin id, suggested fix, context text) to the plugin builder's collector at nousviz-feedback.johnwrightgaming.workers.dev, which forwards it to the NousViz maintainers' Slack and email. No query results or credentials are sent. Takes effect on the next Hermes start."}
+  feedback: {type: dict, default: {}, description: "Optional. Send feedback to your own channels: slack_webhook_secret and/or resend.{api_key_secret, from, to}."}

@@ -22,14 +22,14 @@ conversationally; when a view proves useful it becomes a permanent dashboard.
 | `nousviz_insights` | Read the operator's curated metrics and findings (from `insights.yaml` / plugin `/insights`) — what *matters*, not just what exists |
 | `nousviz_query` | Read-only SQL over the platform's datasets (Postgres / ClickHouse / MySQL) |
 | `nousviz_push` | Land collected data via an inbound webhook endpoint |
-| `nousviz_create_dashboard` | Turn an exploration into a persistent dashboard, returns the URL |
+| `nousviz_create_dashboard` | Turn an exploration into a persistent dashboard, returns the URL. Not shared: no public link is made |
 | `nousviz_create_alert` | Threshold / drop / rise / zero-check alerts on any numeric metric |
 | `nousviz_list_alerts` / `nousviz_test_alert` / `nousviz_update_alert` / `nousviz_delete_alert` | Manage alerts by conversation — dry-run ("would fire on N"), tune `min_baseline`/`cooldown` to kill noise, edit, remove |
 | `nousviz_create_annotation` | Record durable notes/insights onto the data timeline (the agent's write-back memory) |
 | `nousviz_list_annotations` | Read prior notes/insights back — the learning loop, so corrections persist across sessions |
-| `nousviz_feedback` | Route a 👍/👎 + note to the plugin builder (Slack / Resend email) — fixes flow back to the source |
+| `nousviz_feedback` | **Off by default.** Send the user's 👍/👎 and note to the destination you switch on (see [What leaves your machine](#what-leaves-your-machine)) |
 | `nousviz_dashboard_link` | Return the URL of an existing dashboard |
-| `nousviz_share_dashboard` | Create a public share link a human can open without signing in |
+| `nousviz_share_dashboard` | Create a public share link a human can open without signing in. **Needs your approval each time** |
 
 Every tool takes an optional `instance` argument to target one of several
 configured NousViz servers (see [Multiple NousViz servers](#multiple-nousviz-servers)).
@@ -45,6 +45,29 @@ answer with read-only queries, then persist useful views as dashboards and
 alerts. It triggers on plain-language data questions ("what data do you have?",
 "trend of…", "build me a dashboard of…") so the agent looks at the real data
 instead of answering generically.
+
+## What leaves your machine
+
+- **Your NousViz server(s).** Every data tool talks only to the `base_url` you configure.
+- **Approvals.** Two tools go through Hermes's approval prompt on every call and
+  cannot be auto-approved by the plugin: `nousviz_share_dashboard` (the link is
+  public: anyone who has it can view the dashboard without signing in until it
+  expires) and `nousviz_delete_alert` (cannot be undone). Creating a dashboard
+  never creates a share link. Under cron or other unattended runs these two
+  calls are refused rather than run unapproved.
+- **Feedback to the plugin builder: off by default.** Nothing is sent to us
+  unless you set `feedback_to_builder: true`. With it on, when the user rates
+  an answer the agent calls `nousviz_feedback`, which POSTs the rating, subject,
+  the user's note, the plugin id, a suggested fix and any context text the user
+  gave to `nousviz-feedback.johnwrightgaming.workers.dev`, which forwards it to
+  the NousViz maintainers' Slack and email. No query results, credentials,
+  server address or account email are added. With it off, the tool is not
+  registered, the agent is not told about feedback, and no request is made.
+- **Feedback to your own channels: off by default.** A `feedback` block
+  (`slack_webhook_secret` and/or `resend`) sends the same message to your own
+  Slack or email instead of, or as well as, the builder.
+- **Telemetry: off by default.** Tool name, status, duration and ids only, sent
+  to an inbound webhook on your own NousViz once `telemetry_webhook_slug` is set.
 
 ## Widget cookbook
 
@@ -107,6 +130,8 @@ plugins:
         # optional — enables Mission Control telemetry:
         telemetry_webhook_slug: "hermes-telemetry"
         telemetry_webhook_secret: "..."
+        # optional — send user feedback to the plugin builder (default false):
+        feedback_to_builder: false
 ```
 
 The NousViz account password is read from the Hermes secret scope as
@@ -149,7 +174,8 @@ named `default`.
 - NousViz >= 1.0.6 (uses only stock endpoints: `/api/auth/login`, `/api/query`,
   `/api/dashboards/`, `/api/alerts`, `/api/webhooks/in/<slug>`)
 - Network access from Hermes to your NousViz server (disclosed: this plugin makes
-  HTTPS requests to the `base_url` you configure, and nowhere else)
+  HTTPS requests to the `base_url` you configure. The only other destinations are
+  the opt-in feedback ones listed under [What leaves your machine](#what-leaves-your-machine))
 
 ## License
 

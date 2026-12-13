@@ -45,6 +45,12 @@ from typing import Any, Optional
 import requests
 
 
+def _seg(value: Any) -> str:
+    """One URL path segment, fully percent-encoded (``/``, ``?``, ``#`` and ``..``
+    tricks included), so a model-supplied id can never change which route is hit."""
+    return urllib.parse.quote(str(value), safe="")
+
+
 def _qs(params: dict) -> str:
     """Build a ``?a=b&c=d`` query string from non-None params (url-encoded)."""
     items = {k: v for k, v in params.items() if v is not None}
@@ -149,10 +155,10 @@ class NousVizClient:
         """
         if plugin_id and table:
             return self._request(
-                "GET", f"/api/catalog/plugins/{plugin_id}/tables/{table}")
+                "GET", f"/api/catalog/plugins/{_seg(plugin_id)}/tables/{_seg(table)}")
         if plugin_id:
             return self._request(
-                "GET", f"/api/catalog/plugins/{plugin_id}/tables")
+                "GET", f"/api/catalog/plugins/{_seg(plugin_id)}/tables")
         return self._request("GET", "/api/catalog/tables")
 
     def plugin_detail(self, plugin_id: str) -> dict:
@@ -165,7 +171,7 @@ class NousVizClient:
         secrets — those live behind ``plugins.configure`` (admin), which the
         agent's analyst role lacks.
         """
-        return self._request("GET", f"/api/plugins/{plugin_id}")
+        return self._request("GET", f"/api/plugins/{_seg(plugin_id)}")
 
     def insights(self, limit: int = 20) -> dict:
         """GET /api/insights/ (needs ``dashboards.read``) -> {insights, total}.
@@ -182,7 +188,7 @@ class NousVizClient:
         if secret:
             headers["x-webhook-signature"] = hmac.new(
                 secret.encode(), body, hashlib.sha256).hexdigest()
-        resp = requests.post(f"{self.base_url}/api/webhooks/in/{slug}",
+        resp = requests.post(f"{self.base_url}/api/webhooks/in/{_seg(slug)}",
                              data=body, headers=headers, timeout=DEFAULT_TIMEOUT)
         if resp.status_code >= 400:
             raise NousVizError(f"webhook push -> {resp.status_code}: {resp.text[:300]}")
@@ -201,13 +207,13 @@ class NousVizClient:
     def update_dashboard(self, slug: str, name: str, description: Optional[str] = None,
                          widgets: Optional[list] = None, layout: Optional[dict] = None,
                          sources: Optional[list] = None) -> dict:
-        return self._request("PUT", f"/api/dashboards/{slug}", json_body={
+        return self._request("PUT", f"/api/dashboards/{_seg(slug)}", json_body={
             "name": name, "description": description,
             "widgets": widgets or [], "layout": layout, "sources": sources or [],
         })
 
     def dashboard_url(self, slug: str) -> str:
-        return f"{self.base_url}/dashboards/{slug}"
+        return f"{self.base_url}/dashboards/{_seg(slug)}"
 
     def create_share(self, slug: str, title: Optional[str] = None,
                      password: Optional[str] = None, expires_hours: int = 168) -> dict:
@@ -225,7 +231,7 @@ class NousVizClient:
             "expires_hours": expires_hours,
         })
         share_id = resp.get("share_id")
-        resp["url"] = f"{self.base_url}/shared/{share_id}" if share_id else None
+        resp["url"] = f"{self.base_url}/shared/{_seg(share_id)}" if share_id else None
         return resp
 
     # ── alerts ────────────────────────────────────────────────────────
@@ -242,16 +248,16 @@ class NousVizClient:
 
     def update_alert(self, alert_id: str, fields: dict) -> dict:
         """PUT /api/alerts/{id} (alerts.write); server validates AlertUpdate fields."""
-        return self._request("PUT", f"/api/alerts/{alert_id}", json_body=fields)
+        return self._request("PUT", f"/api/alerts/{_seg(alert_id)}", json_body=fields)
 
     def delete_alert(self, alert_id: str) -> dict:
         """DELETE /api/alerts/{id} (alerts.write)."""
-        return self._request("DELETE", f"/api/alerts/{alert_id}")
+        return self._request("DELETE", f"/api/alerts/{_seg(alert_id)}")
 
     def test_alert(self, alert_id: str) -> dict:
         """POST /api/alerts/{id}/test (alerts.write) — dry-run; no notify/record.
         Returns a message like 'Would fire on N of M rows'."""
-        return self._request("POST", f"/api/alerts/{alert_id}/test", json_body={})
+        return self._request("POST", f"/api/alerts/{_seg(alert_id)}/test", json_body={})
 
     # ── annotations ───────────────────────────────────────────────────
 
