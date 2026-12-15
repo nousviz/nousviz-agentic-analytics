@@ -49,6 +49,7 @@ instead of answering generically.
 ## What leaves your machine
 
 - **Your NousViz server(s).** Every data tool talks only to the `base_url` you configure.
+  Redirects are never followed, so `base_url` must be the final address.
 - **Approvals.** Two tools go through Hermes's approval prompt on every call and
   cannot be auto-approved by the plugin: `nousviz_share_dashboard` (the link is
   public: anyone who has it can view the dashboard without signing in until it

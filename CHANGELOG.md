@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.1 — credentials stay on the configured server
+
+Changes asked for in the Hermes plugin-catalog review.
+
+- **Redirects are never followed.** Login, every signed-in request and webhook
+  pushes now send `allow_redirects=False` and treat any 3xx answer as an error.
+  Before, a redirect from the configured address could forward the email and
+  password, or the session token, to another host. The feedback channels no
+  longer follow redirects either.
+- Ids of `.` and `..` are refused. Percent-encoding leaves dots alone, so such an
+  id could still change which route was called.
+
+**Upgrading:** if your `base_url` relies on a redirect (for example `http://` to
+`https://`), set it to the final address. The error message says so.
+
 ## 0.15.0 — feedback is opt-in; sharing and deleting need approval
 
 Changes asked for in the Hermes plugin-catalog review.

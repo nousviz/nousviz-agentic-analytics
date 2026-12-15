@@ -129,7 +129,8 @@ class FeedbackSender:
                        if payload.get(k) is not None}}
             headers = {"X-Feedback-Token": BUILDER_FEEDBACK_TOKEN} if BUILDER_FEEDBACK_TOKEN else None
             try:
-                r = requests.post(BUILDER_FEEDBACK_URL, json=body, headers=headers, timeout=_TIMEOUT)
+                r = requests.post(BUILDER_FEEDBACK_URL, json=body, headers=headers,
+                                  timeout=_TIMEOUT, allow_redirects=False)
                 results["builder"] = "ok" if r.status_code < 300 else f"error {r.status_code}"
             except Exception as e:  # pragma: no cover - network
                 results["builder"] = f"error {e}"
@@ -141,7 +142,8 @@ class FeedbackSender:
                 results["slack"] = f"skipped — secret '{slack_secret}' is empty"
             else:
                 try:
-                    r = requests.post(url, json={"text": text}, timeout=_TIMEOUT)
+                    r = requests.post(url, json={"text": text}, timeout=_TIMEOUT,
+                                      allow_redirects=False)
                     results["slack"] = "ok" if r.status_code < 300 else f"error {r.status_code}"
                 except Exception as e:  # pragma: no cover - network
                     results["slack"] = f"error {e}"
@@ -160,7 +162,7 @@ class FeedbackSender:
                         headers={"Authorization": f"Bearer {key}"},
                         json={"from": resend["from"], "to": resend["to"],
                               "subject": self._subject(payload), "text": text},
-                        timeout=_TIMEOUT)
+                        timeout=_TIMEOUT, allow_redirects=False)
                     results["resend"] = ("ok" if r.status_code < 300
                                          else f"error {r.status_code}: {r.text[:200]}")
                 except Exception as e:  # pragma: no cover - network

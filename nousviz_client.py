@@ -46,9 +46,15 @@ import requests
 
 
 def _seg(value: Any) -> str:
-    """One URL path segment, fully percent-encoded (``/``, ``?``, ``#`` and ``..``
-    tricks included), so a model-supplied id can never change which route is hit."""
-    return urllib.parse.quote(str(value), safe="")
+    """One URL path segment, fully percent-encoded (``/``, ``?`` and ``#`` included),
+    so a model-supplied id can never change which route is hit.
+
+    ``.`` and ``..`` are refused: percent-encoding leaves dots alone, and the HTTP
+    library then resolves them as "this" and "parent" path."""
+    text = str(value)
+    if text in ("", ".", ".."):
+        raise NousVizError(f"invalid id: {text!r}")
+    return urllib.parse.quote(text, safe="")
 
 
 def _qs(params: dict) -> str:
@@ -63,6 +69,21 @@ DEFAULT_TIMEOUT = 20  # seconds
 
 class NousVizError(Exception):
     """Raised for auth/config problems and non-2xx API responses."""
+
+
+def _send(method: str, url: str, **kwargs: Any) -> requests.Response:
+    """Every request to the NousViz server goes through here. Redirects are never
+    followed: the login body (email, password), ``X-Session-Token`` and the webhook
+    signature must only ever reach the origin the operator configured."""
+    resp = requests.request(method, url, timeout=DEFAULT_TIMEOUT,
+                            allow_redirects=False, **kwargs)
+    if 300 <= resp.status_code < 400:
+        raise NousVizError(
+            f"The NousViz server answered {method} {urllib.parse.urlsplit(url).path} with a "
+            f"redirect ({resp.status_code}). Redirects are not followed, so that your "
+            "credentials stay on the configured server. Set base_url to the server's final "
+            "address (for example https:// instead of http://).")
+    return resp
 
 
 class NousVizClient:
@@ -80,10 +101,9 @@ class NousVizClient:
     # ── auth ──────────────────────────────────────────────────────────
 
     def _login(self) -> str:
-        resp = requests.post(
-            f"{self.base_url}/api/auth/login",
+        resp = _send(
+            "POST", f"{self.base_url}/api/auth/login",
             json={"email": self.email, "password": self.password},
-            timeout=DEFAULT_TIMEOUT,
         )
         if resp.status_code != 200:
             raise NousVizError(f"NousViz login failed ({resp.status_code}): {resp.text[:300]}")
@@ -98,11 +118,10 @@ class NousVizClient:
             if self._token is None:
                 self._token = self._login()
             token = self._token
-        resp = requests.request(
+        resp = _send(
             method, f"{self.base_url}{path}",
             json=json_body,
             headers={"X-Session-Token": token},
-            timeout=DEFAULT_TIMEOUT,
         )
         if resp.status_code == 401 and _retry:
             with self._lock:
@@ -188,8 +207,8 @@ class NousVizClient:
         if secret:
             headers["x-webhook-signature"] = hmac.new(
                 secret.encode(), body, hashlib.sha256).hexdigest()
-        resp = requests.post(f"{self.base_url}/api/webhooks/in/{_seg(slug)}",
-                             data=body, headers=headers, timeout=DEFAULT_TIMEOUT)
+        resp = _send("POST", f"{self.base_url}/api/webhooks/in/{_seg(slug)}",
+                     data=body, headers=headers)
         if resp.status_code >= 400:
             raise NousVizError(f"webhook push -> {resp.status_code}: {resp.text[:300]}")
         return resp.json()
